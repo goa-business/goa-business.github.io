@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>GOA · Pruebas fiscales</title>
+<meta name="robots" content="noindex">
+<style>
+:root{--bg:#f1f5f9;--card:#fff;--ink:#0f172a;--muted:#64748b;--pri:#1d4ed8;--ok:#16a34a;--bad:#dc2626;--warn:#b45309;--line:#e2e8f0}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,Segoe UI,Roboto,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{background:linear-gradient(135deg,#0b1f5c,#1d4ed8);color:#fff;padding:18px 20px}header h1{margin:0;font-size:22px}header p{margin:4px 0 0;opacity:.9}
+main{max-width:900px;margin:0 auto;padding:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+.card h2{margin:0 0 10px;font-size:18px}
+button{font:inherit;font-weight:700;border:0;border-radius:10px;padding:12px 16px;margin:4px 6px 4px 0;cursor:pointer;background:var(--pri);color:#fff}
+button.sec{background:#e2e8f0;color:var(--ink)}button:disabled{opacity:.45;cursor:not-allowed}
+#estado{font-size:18px;font-weight:700;padding:12px;border-radius:10px;background:#f8fafc;border:1px solid var(--line)}
+.ok{color:var(--ok)}.bad{color:var(--bad)}.warn{color:var(--warn)}
+#log{font-family:Consolas,monospace;font-size:13px;background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px;height:260px;overflow:auto;white-space:pre-wrap}
+label{display:inline-flex;gap:6px;align-items:center;margin:6px 12px 6px 0}
+small{color:var(--muted)}
+</style></head><body>
+<header><h1>GOA Business · Pruebas con la impresora fiscal</h1><p>Página de pruebas, separada del Sistema. No guarda ni cambia datos de la tienda.</p></header>
+<main>
+<div class="card"><h2>1. Conectar</h2>
+<p>Enciende la impresora virtual (luz verde) y toca <b>Conectar</b>. Chrome te mostrará una lista de puertos: escoge el que diga <b>COM99</b> (o el de la impresora) y toca <b>Conectar</b>.</p>
+<label><input type="checkbox" id="flujo"> Usar control de flujo RTS/CTS <small>(solo si no responde sin esto)</small></label><br>
+<button id="bConectar">🔌 Conectar</button><button id="bDesconectar" class="sec" disabled>Desconectar</button>
+</div>
+<div class="card"><h2>2. Pruebas</h2>
+<button id="bEstado" disabled>📋 Leer estado</button>
+<button id="bX" disabled>🧾 Reporte X</button>
+<button id="bFactura" disabled>💵 Factura de prueba</button>
+<p><small>La factura de prueba lleva 1 producto con IVA (Bs 20,00) y 1 exento (Bs 10,00), pagada en efectivo.</small></p>
+<div id="estado">Sin conectar.</div>
+</div>
+<div class="card"><h2>3. Registro técnico</h2>
+<p><small>Si algo falla, toca <b>Copiar registro</b> y pégalo en el chat.</small></p>
+<button id="bCopiar" class="sec">📋 Copiar registro</button><button id="bLimpiar" class="sec">Limpiar</button>
+<div id="log"></div>
+</div>
+</main>
+<script>
+(function(){
+const STX=0x02,ETX=0x03,ENQ=0x05,ACK=0x06,NAK=0x15;
+const $=id=>document.getElementById(id);
+let port=null,reader=null,buf=[],leyendo=false;
+const STS1={0x40:'Modo entrenamiento, en espera',0x41:'Modo entrenamiento, en medio de una transacción fiscal',0x42:'Modo entrenamiento, en medio de una transacción no fiscal',0x60:'Modo fiscal, en espera',0x68:'Modo fiscal con memoria fiscal llena, en espera',0x61:'Modo fiscal, en medio de una transacción fiscal',0x69:'Modo fiscal con memoria llena, en transacción fiscal',0x62:'Modo fiscal, en medio de una transacción no fiscal',0x6A:'Modo fiscal con memoria llena, en transacción no fiscal'};
+const STS2={0x40:'Ningún error',0x48:'Error de gaveta',0x41:'Sin papel',0x42:'Error mecánico o de papel',0x43:'Error mecánico y fin de papel',0x60:'Error fiscal',0x64:'Error en la memoria fiscal',0x6C:'Memoria fiscal llena'};
+const hex=a=>Array.from(a).map(b=>b.toString(16).padStart(2,'0').toUpperCase()).join(' ');
+function log(t){const l=$('log');l.textContent+='['+new Date().toLocaleTimeString()+'] '+t+'\n';l.scrollTop=l.scrollHeight;}
+function estado(t,c){const e=$('estado');e.textContent=t;e.className=c||'';}
+function trama(data){const d=Array.from(data,ch=>ch.charCodeAt(0)&0xFF);let lrc=ETX;d.forEach(b=>lrc^=b);return new Uint8Array([STX,...d,ETX,lrc]);}
+function botones(on){['bEstado','bX','bFactura','bDesconectar'].forEach(i=>$(i).disabled=!on);$('bConectar').disabled=on;}
+async function bucle(){leyendo=true;try{while(port&&port.readable&&leyendo){reader=port.readable.getReader();try{while(true){const {value,done}=await reader.read();if(done)break;if(value&&value.length){buf.push(...value);log('⬅ recibido: '+hex(value));}}}finally{reader.releaseLock();reader=null;}}}catch(e){log('Lectura detenida: '+e.message);}}
+function esperar(cond,ms){return new Promise(res=>{const t0=Date.now();(function mirar(){const r=cond();if(r!==undefined)return res(r);if(Date.now()-t0>ms)return res(null);setTimeout(mirar,40);})();});}
+async function enviar(bytes,desc){buf=[];const w=port.writable.getWriter();try{await w.write(bytes);}finally{w.releaseLock();}log('➡ '+desc+': '+hex(bytes));}
+async function comando(data,ms){await enviar(trama(data),'comando "'+data+'"');const r=await esperar(()=>{const i=buf.findIndex(b=>b===ACK||b===NAK);return i<0?undefined:buf[i];},ms||5000);if(r===ACK){log('✔ ACK (aceptado)');return 'ACK';}if(r===NAK){log('✖ NAK (rechazado)');return 'NAK';}log('… sin respuesta');return null;}
+async function leerEstado(){await enviar(new Uint8Array([ENQ]),'ENQ (pedir estado)');const r=await esperar(()=>{const i=buf.indexOf(STX);if(i<0||buf.length<i+5)return undefined;return buf.slice(i,i+5);},3000);if(!r){log('… la impresora no respondió al ENQ');return null;}const s1=r[1],s2=r[2];const lrcOk=((s1^s2^ETX)&0xFF)===r[4];log('Estado: 0x'+s1.toString(16).toUpperCase()+' · Error: 0x'+s2.toString(16).toUpperCase()+(lrcOk?'':' (LRC no coincide)'));return {s1,s2,t1:STS1[s1]||('Código 0x'+s1.toString(16)),t2:STS2[s2]||('Código 0x'+s2.toString(16))};}
+$('bConectar').onclick=async()=>{
+ if(!('serial' in navigator)){estado('Este navegador no permite conectar puertos. Usa Google Chrome o Microsoft Edge en computadora.','bad');return;}
+ try{port=await navigator.serial.requestPort();}catch(e){estado('No se escogió ningún puerto.','warn');return;}
+ try{await port.open({baudRate:9600,dataBits:8,parity:'even',stopBits:1,flowControl:$('flujo').checked?'hardware':'none'});}
+ catch(e){estado('No se pudo abrir el puerto: '+e.message,'bad');log('Error al abrir: '+e.message);port=null;return;}
+ try{await port.setSignals({dataTerminalReady:true,requestToSend:true});}catch(e){}
+ const info=port.getInfo?port.getInfo():{};log('Puerto abierto (9600, 8 bits, paridad par, 1 stop) '+JSON.stringify(info));
+ botones(true);bucle();estado('Conectado. Toca "Leer estado".','ok');
+};
+$('bDesconectar').onclick=async()=>{leyendo=false;try{if(reader)await reader.cancel();}catch(e){}try{await port.close();}catch(e){}port=null;botones(false);estado('Desconectado.');log('Puerto cerrado');};
+$('bEstado').onclick=async()=>{estado('Preguntando…');const r=await leerEstado();if(!r){estado('La impresora no respondió. Revisa que esté encendida (luz verde) y que escogiste el puerto correcto. Si sigue igual, marca "control de flujo" y vuelve a conectar.','bad');return;}estado('✅ La impresora respondió: '+r.t1+' · '+r.t2,r.s2===0x40?'ok':'warn');};
+$('bX').onclick=async()=>{estado('Enviando Reporte X…');const r=await comando('I0X',8000);estado(r==='ACK'?'✅ Reporte X aceptado. Míralo en la impresora virtual.':r==='NAK'?'❌ La impresora rechazó el Reporte X. Mira el registro.':'⚠️ No hubo respuesta al Reporte X.',r==='ACK'?'ok':'bad');};
+$('bFactura').onclick=async()=>{
+ estado('Enviando factura de prueba…');
+ const pasos=[['!000000200000001000Producto con IVA','Producto con IVA (Bs 20,00)'],[' 000000100000001000Producto exento','Producto exento (Bs 10,00)'],['3','Subtotal'],['101','Pago en efectivo (cierre)']];
+ for(const [c,d] of pasos){log('— '+d);const r=await comando(c,8000);if(r!=='ACK'){estado('❌ Falló en: '+d+'. Mira el registro.','bad');return;}await new Promise(z=>setTimeout(z,300));}
+ const s=await leerEstado();
+ if(s&&(s.s1===0x41||s.s1===0x61)){log('— La factura sigue abierta: se envía el cierre 199');const r=await comando('199',8000);if(r!=='ACK'){estado('❌ No se pudo cerrar la factura (199). Mira el registro.','bad');return;}}
+ estado('✅ Factura de prueba enviada. Mírala en la impresora virtual.','ok');
+};
+$('bCopiar').onclick=async()=>{try{await navigator.clipboard.writeText($('log').textContent);estado('Registro copiado. Pégalo en el chat.','ok');}catch(e){estado('No se pudo copiar; selecciónalo a mano.','warn');}};
+$('bLimpiar').onclick=()=>{$('log').textContent='';};
+if(!('serial' in navigator))estado('⚠️ Este navegador no permite conectar puertos. Abre esta página en Google Chrome o Microsoft Edge, en computadora.','bad');
+})();
+</script></body></html>
