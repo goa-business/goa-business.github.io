@@ -119,12 +119,13 @@ F.imprimirVenta=function(v){return enCola(async function(){
  var t=await lectura('S1');var s1=t?parseS1(t):null;
  if(s1&&s1.serial)F.serial=s1.serial;
  v.fiscal={numero:s1?(nc?s1.notaCredito:s1.factura):'',serial:s1?s1.serial:'',fecha:new Date().toISOString(),tipo:nc?'NC':'FAC'};if(v.fiscalS2){v.fiscal.s2=v.fiscalS2;delete v.fiscalS2}L((nc?'Nota de crédito':'Factura')+' fiscal guardada: N° '+v.fiscal.numero+' · serial '+v.fiscal.serial);
+ var sinNum=!!s1&&/^0*$/.test(String(v.fiscal.numero||''));if(sinNum){v.fiscal.numero='';v.fiscal.sinNumero=true;L('La impresora no informa el número de la '+doc+' (contesta 00000000): se guarda sin número')}
  if(v.fiscal.numero)v.numeroControlFiscal=v.fiscal.numero;
  delete v.fiscalPendiente;delete v.fiscalError;
- var dudosa=antes!=null&&s1&&(v.fiscal.numero===antes||/^0+$/.test(String(v.fiscal.numero||'')));
+ var dudosa=!sinNum&&antes!=null&&!/^0*$/.test(String(antes))&&s1&&v.fiscal.numero===antes;
  if(dudosa){v.fiscalDudosa=true;L('⚠️ La impresora aceptó la '+doc+' pero su número no avanzó ('+(antes||'—')+' → '+(v.fiscal.numero||'—')+'): no la registró. Revisa el programa de la impresora.');guardar(v);toast('⚠️ La impresora aceptó la '+doc+' pero NO la registró (su número sigue en '+(v.fiscal.numero||'?')+'). Revisa el programa de la impresora fiscal.');return true}
  delete v.fiscalDudosa;guardar(v);
- toast('✅ '+(nc?'Nota de crédito':'Factura')+' fiscal N° '+(v.fiscal.numero||'?')+' impresa');return true})};
+ toast(sinNum?'✅ '+(nc?'Nota de crédito':'Factura')+' enviada a la impresora fiscal (la impresora no informa el número)':'✅ '+(nc?'Nota de crédito':'Factura')+' fiscal N° '+(v.fiscal.numero||'?')+' impresa');return true})};
 function guardar(v){try{guardarLS()}catch(e){}try{nubePushVenta(v)}catch(e){}pintar();try{pvFiscal()}catch(e){}}
 function pvFiscal(){var m=document.getElementById('pvModal');if(!m||!cfg().activa)return;var b=m.querySelector('button[onclick="pvAccion(1)"]');if(!b)return;var v=(typeof pvId!=='undefined'&&pvId)?ventas.find(function(x){return x.id===pvId}):null;if(!v)return;var html=v.fiscal&&v.fiscal.numero?'<kbd>1</kbd> 🧾 Factura fiscal N° '+v.fiscal.numero+' impresa ✅':v.fiscalPendiente?'<kbd>1</kbd> ⚠️ Factura fiscal pendiente · Reintentar':'<kbd>1</kbd> ⏳ Imprimiendo factura fiscal…';if(b.innerHTML!==html)b.innerHTML=html}
 F.pvFiscal=pvFiscal;
