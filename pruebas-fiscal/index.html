@@ -35,7 +35,8 @@ small{color:var(--muted)}
 <button id="fB" disabled>B · Con IVA 16%, sin cliente</button>
 <button id="fC" disabled>C · Con cliente (RIF y nombre) + IVA</button>
 <button id="bFactura" disabled>D · IVA + exento + subtotal</button>
-<p><small>Todas son de Bs 10 a Bs 30, pagadas en efectivo. Prueba en orden A, B, C, D y mira el mensaje de abajo.</small></p>
+<button id="fE" disabled>E · Como el Sistema (pregunta S2 antes de pagar)</button>
+<p><small>Todas son de Bs 10 a Bs 30, pagadas en efectivo. Prueba en orden A, B, C, D, E y mira el mensaje de abajo. Si A sale ✅ y E sale ❌, la pregunta S2 es la que cancela la factura.</small></p>
 <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:6px"><input id="cmdLibre" placeholder="Comando libre, ej: S1, I0X" style="flex:1;min-width:200px;padding:10px;border:1px solid var(--line);border-radius:10px;font:inherit"><button id="bLibre" disabled>Enviar</button></div>
 <div id="estado">Sin conectar.</div>
 </div>
@@ -56,7 +57,7 @@ const hex=a=>Array.from(a).map(b=>b.toString(16).padStart(2,'0').toUpperCase()).
 function log(t){const l=$('log');l.textContent+='['+new Date().toLocaleTimeString()+'] '+t+'\n';l.scrollTop=l.scrollHeight;}
 function estado(t,c){const e=$('estado');e.textContent=t;e.className=c||'';}
 function trama(data){const d=Array.from(data,ch=>ch.charCodeAt(0)&0xFF);let lrc=ETX;d.forEach(b=>lrc^=b);return new Uint8Array([STX,...d,ETX,lrc]);}
-function botones(on){['bEstado','bX','bFactura','bDesconectar','bS1','bS2','bS3','fA','fB','fC','bLibre'].forEach(i=>$(i).disabled=!on);$('bConectar').disabled=on;}
+function botones(on){['bEstado','bX','bFactura','bDesconectar','bS1','bS2','bS3','fA','fB','fC','fE','bLibre'].forEach(i=>$(i).disabled=!on);$('bConectar').disabled=on;}
 async function bucle(){leyendo=true;try{while(port&&port.readable&&leyendo){reader=port.readable.getReader();try{while(true){const {value,done}=await reader.read();if(done)break;if(value&&value.length){buf.push(...value);log('⬅ recibido: '+hex(value));}}}finally{reader.releaseLock();reader=null;}}}catch(e){log('Lectura detenida: '+e.message);}}
 function esperar(cond,ms){return new Promise(res=>{const t0=Date.now();(function mirar(){const r=cond();if(r!==undefined)return res(r);if(Date.now()-t0>ms)return res(null);setTimeout(mirar,40);})();});}
 async function enviar(bytes,desc){buf=[];const w=port.writable.getWriter();try{await w.write(bytes);}finally{w.releaseLock();}log('➡ '+desc+': '+hex(bytes));}
@@ -67,7 +68,7 @@ async function lectura(cmd){await enviar(trama(cmd),'pedir "'+cmd+'"');const r=a
  if(!r){log('… sin respuesta a '+cmd);return null;}const t=String.fromCharCode(...r);log('Respuesta '+cmd+': '+JSON.stringify(t));return t;}
 async function ultimaFactura(){const t=await lectura('S1');if(!t)return null;const f=t.split('\n');return {factura:f[2]||'?',nc:f[6]||'?',serial:f[f.length-3]||f[f.length-2]||'?'};}
 async function probar(nombre,pasos){estado('Probando '+nombre+'…');const a=await ultimaFactura();log('===== '+nombre+' · última factura ANTES: '+(a?a.factura:'?')+' =====');
- for(const [c,d] of pasos){log('— '+d);const r=await comando(c,8000);if(r!=='ACK'){estado('❌ '+nombre+': la impresora no aceptó "'+d+'". Copia el registro.','bad');return;}await new Promise(z=>setTimeout(z,300));}
+ for(const [c,d] of pasos){log('— '+d);if(/^S\d$/.test(c)){await lectura(c);await new Promise(z=>setTimeout(z,300));continue;}const r=await comando(c,8000);if(r!=='ACK'){estado('❌ '+nombre+': la impresora no aceptó "'+d+'". Copia el registro.','bad');return;}await new Promise(z=>setTimeout(z,300));}
  let s=await leerEstado();if(s&&(s.s1===0x41||s.s1===0x61)){log('— La factura sigue abierta: se envía el cierre 199');await comando('199',8000);}
  await new Promise(z=>setTimeout(z,500));const d=await ultimaFactura();log('===== '+nombre+' · última factura DESPUÉS: '+(d?d.factura:'?')+' =====');
  if(a&&d&&a.factura!==d.factura)estado('✅ '+nombre+': ¡la impresora la registró! Factura N° '+d.factura,'ok');
@@ -78,6 +79,7 @@ $('bS3').onclick=async()=>{const t=await lectura('S3');estado(t?'S3 respondió: 
 $('fA').onclick=()=>probar('A (exento)',[[' 000000100000001000Producto exento','Producto exento (Bs 10,00)'],['101','Pago en efectivo (cierre)']]);
 $('fB').onclick=()=>probar('B (con IVA)',[['!000000200000001000Producto con IVA','Producto con IVA (Bs 20,00)'],['101','Pago en efectivo (cierre)']]);
 $('fC').onclick=()=>probar('C (con cliente)',[['iR*V12345678','RIF/cédula del cliente'],['iS*Cliente Prueba','Nombre del cliente'],['!000000200000001000Producto con IVA','Producto con IVA (Bs 20,00)'],['101','Pago en efectivo (cierre)']]);
+$('fE').onclick=()=>probar('E (con S2 antes de pagar)',[[' 000000100000001000Producto exento','Producto exento (Bs 10,00)'],['S2','Pregunta S2 (subtotal)'],['101','Pago en efectivo (cierre)']]);
 $('bLibre').onclick=async()=>{const c=$('cmdLibre').value.trim();if(!c)return;if(/^S\d/i.test(c)){await lectura(c.toUpperCase());}else{const r=await comando(c,8000);estado('"'+c+'" → '+(r||'sin respuesta'),r==='ACK'?'ok':'bad');}};
 $('bConectar').onclick=async()=>{
  if(!('serial' in navigator)){estado('Este navegador no permite conectar puertos. Usa Google Chrome o Microsoft Edge en computadora.','bad');return;}
